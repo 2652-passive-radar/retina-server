@@ -229,6 +229,11 @@ The converter needs only `numpy` and `pyarrow`, and this repo's `backend/` on th
 path. `make_tracks.py` needs `retina-tracker` as well. Use two environments if
 you like; one is fine.
 
+The tracker is pinned to the commit this server ran during the export
+period (`libs/retina-tracker`). Newer retina-tracker passes `stitch_id` to the
+event writer, and the export's `make_tracks.py` fails on it with
+`TypeError: Collector.write_event() got an unexpected keyword argument 'stitch_id'`.
+
 ### Windows PowerShell
 
 One-time setup, from a checkout of this repo:
@@ -237,7 +242,7 @@ One-time setup, from a checkout of this repo:
 cd retina-server\backend
 python -m venv .venv-export
 .\.venv-export\Scripts\Activate.ps1
-pip install numpy pyarrow "retina-tracker @ git+https://github.com/offworldlabs/retina-tracker"
+pip install numpy pyarrow "retina-tracker @ git+https://github.com/offworldlabs/retina-tracker@2d31f007dc14aebc420395641ce3d192daba5293"
 ```
 
 Start small. Rebuild one node for one week (see the cost note below), convert
@@ -262,7 +267,7 @@ itself, but the report and the converter share `services\`.
 ```bash
 cd retina-server/backend
 python -m venv .venv-export && source .venv-export/bin/activate
-pip install numpy pyarrow "retina-tracker @ git+https://github.com/offworldlabs/retina-tracker"
+pip install numpy pyarrow "retina-tracker @ git+https://github.com/offworldlabs/retina-tracker@2d31f007dc14aebc420395641ce3d192daba5293"
 
 python <export>/tools/make_tracks.py --node-dir <export>/detections/node=ndec81bwl2c37z2 \
   --out <tracks>/node=ndec81bwl2c37z2 --from 2026-11-01 --to 2026-11-07
