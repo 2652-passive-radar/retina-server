@@ -202,3 +202,138 @@ What a node needs before its data is useful:
 
 Known issue: in simulation, rotor comb lines produce spurious confirmed tracks.
 See `docs/design-notes/2026-11-17-comb-lines-vs-tracker.md`.
+
+## 5. Using the Offworld detection export
+
+Offworld Labs publishes an export of every real node's detections, one Parquet
+file per node per UTC day. It is the largest source of real, ADS-B-labelled
+Doppler data there is, and `backend/scripts/convert_detection_export.py` turns
+it into the same windowed rows as section 4's archive, so
+`scripts/classification_report.py` scores it unchanged. Read the export's own
+README first: it documents the columns and the nodes to distrust.
+
+The flow:
+
+1. **Download** the days and nodes you want, following the export's README.
+   Nothing here fetches it for you, and no credential belongs in this repo, a
+   command line you share, or a commit.
+2. **Rebuild tracks** for those node-days with the export's
+   `tools/make_tracks.py`. The export carries detections only; the converter
+   needs `labels/<day>.parquet` (which detection is on which track) from it.
+3. **Convert:** `convert_detection_export.py` joins the two, labels each track
+   from the aircraft its detections name, cuts it into 60 s windows and writes
+   the motion baseline, radar-only track features and comb features per window.
+4. **Report:** run `classification_report.py` on the output.
+
+The converter needs only `numpy` and `pyarrow`, and this repo's `backend/` on the
+path. `make_tracks.py` needs `retina-tracker` as well. Use two environments if
+you like; one is fine.
+
+### Windows PowerShell
+
+One-time setup, from a checkout of this repo:
+
+```powershell
+cd retina-server\backend
+python -m venv .venv-export
+.\.venv-export\Scripts\Activate.ps1
+pip install numpy pyarrow "retina-tracker @ git+https://github.com/offworldlabs/retina-tracker"
+```
+
+Start small. Rebuild one node for one week (see the cost note below), convert
+it, and score it:
+
+```powershell
+python <export>\tools\make_tracks.py --node-dir <export>\detections\node=ndec81bwl2c37z2 `
+  --out <tracks>\node=ndec81bwl2c37z2 --from 2026-11-01 --to 2026-11-07
+
+python scripts\convert_detection_export.py --export-dir <export> --tracks-dir <tracks> `
+  --out <dataset> --nodes ndec81bwl2c37z2 --from 2026-11-01 --to 2026-11-07 --workers 4
+
+python scripts\classification_report.py <dataset>
+```
+
+`<export>`, `<tracks>` and `<dataset>` are folders on your disk. Run the
+converter from the `backend` folder, as above: it finds its modules relative to
+itself, but the report and the converter share `services\`.
+
+### bash
+
+```bash
+cd retina-server/backend
+python -m venv .venv-export && source .venv-export/bin/activate
+pip install numpy pyarrow "retina-tracker @ git+https://github.com/offworldlabs/retina-tracker"
+
+python <export>/tools/make_tracks.py --node-dir <export>/detections/node=ndec81bwl2c37z2 \
+  --out <tracks>/node=ndec81bwl2c37z2 --from 2026-11-01 --to 2026-11-07
+
+python scripts/convert_detection_export.py --export-dir <export> --tracks-dir <tracks> \
+  --out <dataset> --nodes ndec81bwl2c37z2 --from 2026-11-01 --to 2026-11-07 --workers 4
+
+python scripts/classification_report.py <dataset>
+```
+
+The converter skips a node-day that already has output, so an interrupted run
+resumes; `--overwrite` redoes them. A node-day with no labels file is skipped
+and reported, and nothing is written for it, so building its tracks later and
+re-running picks it up. `--min-hex-share` (default 0.6), `--window-s` (60),
+`--min-tagged-share` and `--exclude-nodes` are in `--help`.
+
+### Which nodes first
+
+Start with busy nodes whose tags are mostly right: the ones with a high
+`tagged_share` in the export's `nodes.csv` and a local receiver. The Atlanta
+pair, `ndec81bwl2c37z2` and `ndex3way5f0mpgw`, is the place to begin. Their
+delays carry a +0.4 / +0.6 µs offset, which shifts delay but not Doppler, so
+the Doppler-only features here are unaffected. Pick the rest from `nodes.csv`
+with `--min-tagged-share`, rather than converting all 23.
+
+### What the rows are, and what to distrust
+
+- **Chance-tag nodes.** The ADS-B tag is loose (an aircraft predicted within
+  about 2 km and 5 Hz of a detection), and on some nodes it is mostly chance.
+  `ndej2abgimt4t8q` (WNJU) and `nde8hru75mgf5l8` (Crystal Palace) are excluded
+  by default. A track whose detections do not agree on one aircraft is also
+  left unlabelled by `--min-hex-share`, but a node that tags the wrong aircraft
+  consistently is not caught by it. Exclude it.
+- **Single node, so the baseline gets a Doppler floor only.** `alt_m`, speed,
+  turn rate and climb are null. The baseline mostly answers `unknown`, as it
+  does on a lone live node; the reason to run the report is the confusion
+  matrix by label source and the comb table, not the baseline's accuracy.
+- **No ADS-B value is a feature.** `label_alt_m` (the tags' median altitude,
+  in metres) is label-side only. The report bands targets by it when `alt_m` is
+  null, which only decides which altitude row a verdict is counted in. Keep it
+  out of any model's inputs.
+- **Receiver positions are offset** by up to a few kilometres in the export, so
+  nothing here uses them, and the transmitter position is not used either.
+- **The label is the track's majority aircraft.** One aircraft per track: the
+  hex most of its detections carry (the node's tag, else the server's claim),
+  with `label_share` its share. A track that hands over between two aircraft
+  takes the larger. `label_source` is `hex` when the type came from the
+  registry lookup on the node's tag and `claim` when the server's association
+  supplied it.
+- **Classes come from the type code first.** The ICAO type (`aircraft_type`)
+  is mapped through `services.target_identity` (the blade-count types, the
+  override table, and the registry's type table when `AIRCRAFT_DB_PATH` names
+  one). Only when it decides nothing does the export's `aircraft_class` apply:
+  widebody, narrowbody and bizjet are jet, turboprop is turboprop, light_GA is
+  piston, helicopter is helicopter. `regional` is left null, because it is a
+  regional jet or a turboprop and only the type says which; so are
+  military_transport and unknown. Without a registry file, many jets are still
+  labelled by class, but a regional jet is not. Both raw fields are kept in
+  the row.
+- **Comb lines must stay off the tracks.** The comb features read every
+  detection of the frame that no *other* track holds, so a tracker that gives a
+  rotor's lines their own tracks (see the note at the end of section 4) removes
+  the signal. Check `comb_frac_frames` on a known turboprop before trusting the
+  table.
+
+### Cost
+
+Rebuilding tracks is the slow step, at about 1,000 detections per second per
+core. The README puts the whole export at about 200 core-hours, so do not start
+there: one busy node-week is a few core-hours. The converter itself is fast:
+about 78,000 detections per second per core on a synthetic day (1.06 M
+detections, a fifth of them on tracks, three turboprops with combs in every
+frame), most of it in `frame_comb` on the bodies that have lines beside them.
+Output rows are about one per 100 track detections, so the dataset is small.
