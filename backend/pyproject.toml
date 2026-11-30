@@ -43,6 +43,7 @@ dev = [
     "ruff==0.16.2",
     "vulture==2.14",
     "pre-commit==4.6.2",
+    "scikit-learn==1.9.1",
 ]
 
 # An application run from this directory, not a distribution: uv installs its
