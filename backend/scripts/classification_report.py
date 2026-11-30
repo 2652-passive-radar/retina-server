@@ -159,11 +159,24 @@ def window_triples(rows):
     return [(r[cols.LABEL_COLUMN], r["baseline_class"] or motion_classifier.UNKNOWN, band_alt_m(r)) for r in rows]
 
 
+def majority_warning(card, margin=0.02) -> str | None:
+    """Say so when accuracy is no better than always guessing the commonest class."""
+    acc, base = card["accuracy"], card["majority_accuracy"]
+    if acc is None or base is None or acc - base > margin:
+        return None
+    return f"accuracy {acc} is within 2 points of always guessing {card['majority_class']} ({base})"
+
+
 def print_card(title, card):
     print(f"\n{title}")
     print(
         f"  targets={card['targets']} decided={card['decided']} accuracy={card['accuracy']} coverage={card['coverage']}"
+        f" balanced_accuracy={card['balanced_accuracy']} macro_f1={card['macro_f1']}"
+        f" majority={card['majority_class']}@{card['majority_accuracy']}"
     )
+    warning = majority_warning(card)
+    if warning:
+        print(f"  warning: {warning}")
     labels = list(TARGET_CLASSES) + [motion_classifier.UNKNOWN]
     print("  truth \\ predicted  " + "".join(f"{p:>11}" for p in labels))
     for truth in TARGET_CLASSES:
