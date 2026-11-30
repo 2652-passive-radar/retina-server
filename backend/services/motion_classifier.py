@@ -31,7 +31,6 @@ That floor alone rules a drone out of a target the radar sees closing at
 import math
 from dataclasses import dataclass, field
 
-from services.geo import haversine_km
 from services.target_identity import DRONE, HELICOPTER, JET, PISTON, TARGET_CLASSES, TURBOPROP
 
 C_M_S = 299_792_458.0
@@ -49,6 +48,17 @@ MIN_LIFT = 1.25
 UNKNOWN = "unknown"
 
 _INF = math.inf
+# The radius services.geo's haversine uses (retina_analytics.constants.R_EARTH).
+# Repeated here, not imported, so this module loads with numpy and pyarrow alone:
+# the offline converter runs on a laptop that has no retina_* libraries.
+_R_EARTH_KM = 6371.0
+
+
+def haversine_km(lat1, lon1, lat2, lon2) -> float:
+    dlat = math.radians(lat2 - lat1)
+    dlon = math.radians(lon2 - lon1)
+    a = math.sin(dlat / 2) ** 2 + math.cos(math.radians(lat1)) * math.cos(math.radians(lat2)) * math.sin(dlon / 2) ** 2
+    return _R_EARTH_KM * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
 
 
 @dataclass(frozen=True)
