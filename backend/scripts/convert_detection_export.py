@@ -147,6 +147,17 @@ EXTRA_COLUMNS: dict[str, pa.DataType] = {
     "snr_mean_db": pa.float64(),
     "snr_max_db": pa.float64(),
     "snr_std_db": pa.float64(),
+    # Added for the learned classifier (scripts/train_classifier.py).  SNR alone
+    # is confounded by range, so the model reads it beside the delay; Doppler as
+    # velocity (lambda * f / 2) lets one model span nodes with different carriers.
+    # Files converted before these existed read as missing there.
+    "delay_mean_us": pa.float64(),
+    "delay_min_us": pa.float64(),
+    "vel_mean_ms": pa.float64(),
+    "vel_std_ms": pa.float64(),
+    "vel_min_ms": pa.float64(),
+    "vel_max_ms": pa.float64(),
+    "abs_doppler_mean_hz": pa.float64(),
 }
 OUTPUT_COLUMNS = {**cols.ARCHIVE_COLUMNS, **EXTRA_COLUMNS}
 
@@ -419,6 +430,14 @@ def convert_node_day(
     snr_max = np.maximum.reduceat(snr, starts)
     f_rate, d_rate = slope(f), slope(d)
     abs_f_max = np.maximum.reduceat(np.abs(f), starts)
+    abs_f_mean = seg_sum(np.abs(f)) / wlen
+    d_mean = seg_sum(d) / wlen
+    d_min = np.minimum.reduceat(d, starts)
+    # A bistatic Doppler is f = -(d range/dt) / lambda, and the speed floor above
+    # already takes lambda * f / 2 as a velocity, so these use the same scale.
+    # A window with no carrier reads NaN, which _num turns into a null.
+    with np.errstate(invalid="ignore", divide="ignore"):
+        half_lambda = C_M_S / fc[starts] / 2.0
 
     # Range-rate consistency.  The bistatic range grows with delay, so
     # d(range)/dt = c * d(delay)/dt.  retina_simulation.world._bistatic_doppler
@@ -524,6 +543,13 @@ def convert_node_day(
             "snr_mean_db": float(snr_mean[w]),
             "snr_max_db": float(snr_max[w]),
             "snr_std_db": float(snr_std[w]),
+            "delay_mean_us": float(d_mean[w]),
+            "delay_min_us": float(d_min[w]),
+            "vel_mean_ms": _num(half_lambda[w] * f_mean[w]),
+            "vel_std_ms": _num(half_lambda[w] * f_std[w]),
+            "vel_min_ms": _num(half_lambda[w] * f_min[w]),
+            "vel_max_ms": _num(half_lambda[w] * f_max[w]),
+            "abs_doppler_mean_hz": float(abs_f_mean[w]),
         }
         out.append(row)
     return out, det.n

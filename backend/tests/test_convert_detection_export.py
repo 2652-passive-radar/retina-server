@@ -384,6 +384,40 @@ class TestConversion:
         assert abs(r["doppler_rate_hz_s"]) < 0.1
         assert (r["snr_mean_db"], r["snr_max_db"], r["snr_std_db"]) == (25.0, 25.0, 0.0)
 
+    def test_delay_and_velocity_features(self, converted):
+        r = by_track(read_out(converted[0]))["1"][0]
+        # The first window's delays run 1600 + 1.465 * t for t in 0..59.5 s, sampled each 0.5 s.
+        assert r["delay_min_us"] == pytest.approx(1600.0)
+        assert r["delay_mean_us"] == pytest.approx(1600.0 + 1.465 * 29.75, abs=0.01)
+        half_lambda = LAMBDA_M / 2
+        assert r["vel_mean_ms"] == pytest.approx(half_lambda * r["doppler_mean_hz"])
+        assert r["vel_std_ms"] == pytest.approx(half_lambda * r["doppler_std_hz"])
+        assert r["vel_min_ms"] == pytest.approx(half_lambda * r["doppler_min_hz"])
+        assert r["vel_max_ms"] == pytest.approx(half_lambda * r["doppler_max_hz"])
+        assert r["vel_min_ms"] < r["vel_mean_ms"] < r["vel_max_ms"] < 0
+        assert r["abs_doppler_mean_hz"] == pytest.approx(-r["doppler_mean_hz"], abs=0.01)
+
+    def test_the_new_features_come_after_the_existing_extras(self, converted):
+        names = pq.read_schema(converted[0] / "node=nodeA" / f"{DAY1}.parquet").names
+        assert names[-7:] == [
+            "delay_mean_us",
+            "delay_min_us",
+            "vel_mean_ms",
+            "vel_std_ms",
+            "vel_min_ms",
+            "vel_max_ms",
+            "abs_doppler_mean_hz",
+        ]
+        assert names[-8] == "snr_std_db"
+
+    def test_the_report_still_reads_a_file_without_them(self, converted, tmp_path, capsys):
+        old = tmp_path / "old"
+        old.mkdir()
+        table = pq.read_table(converted[0] / "node=nodeA" / f"{DAY1}.parquet")
+        pq.write_table(table.select(table.column_names[:-7]), old / "x.parquet")
+        assert classification_report.main([str(old)]) == 0
+        assert "motion baseline vs label" in capsys.readouterr().out
+
     def test_range_rate_consistency_follows_the_simulators_sign(self, converted):
         r = by_track(read_out(converted[0]))["1"][0]
         # 1.465 us/s of delay is 439 m/s of range rate, which is what -lambda * (-300 Hz) gives: a closing
