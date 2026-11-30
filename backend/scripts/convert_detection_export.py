@@ -128,6 +128,11 @@ EXTRA_COLUMNS: dict[str, pa.DataType] = {
     "aircraft_class": pa.string(),
     "majority_hex": pa.string(),
     "label_share": pa.float64(),
+    # Why a row has no class: "no_tag" (no detection on the track carried a hex),
+    # "low_share" (a hex, but under --min-hex-share of the track's detections),
+    # "class_unmapped" (a hex and a type, but neither the type code nor
+    # aircraft_class names a class); null when labelled.
+    "label_reason": pa.string(),
     "label_alt_m": pa.float64(),
     "n_detections": pa.int64(),
     "duration_s": pa.float64(),
@@ -504,6 +509,7 @@ def convert_node_day(
             "aircraft_class": class_v[class_best[k]] if is_labelled and class_best[k] >= 0 else None,
             "majority_hex": hex_label,
             "label_share": float(share[k]),
+            "label_reason": _label_reason(hex_code[k] >= 0, is_labelled, airframe_of_track.get(k)),
             "label_alt_m": label_alt,
             "n_detections": e - s,
             "duration_s": float(t[e - 1] - t[s]),
@@ -523,6 +529,14 @@ def convert_node_day(
     return out, det.n
 
 
+def _label_reason(has_hex: bool, is_labelled: bool, airframe: str | None) -> str | None:
+    if not has_hex:
+        return "no_tag"
+    if not is_labelled:
+        return "low_share"
+    return None if airframe in TARGET_CLASSES else "class_unmapped"
+
+
 def write_rows(rows: list[dict], path: Path) -> None:
     """Write atomically, so an interrupted run never leaves a half file that resume would trust."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -538,7 +552,15 @@ def run_job(job: dict) -> dict:
     )
     write_rows(rows, job["out"])
     per_class = Counter(r[cols.LABEL_COLUMN] for r in rows if r[cols.LABEL_COLUMN] in TARGET_CLASSES)
+    reasons = Counter(r["label_reason"] for r in rows if r["label_reason"])
+    unmapped = Counter(
+        f"{r['aircraft_class'] or '-'} / {r['aircraft_type'] or '-'}"
+        for r in rows
+        if r["label_reason"] == "class_unmapped"
+    )
     return {
+        "reasons": dict(reasons),
+        "unmapped": dict(unmapped),
         "node": job["node"],
         "day": job["day"],
         "detections": n_in,
@@ -653,6 +675,22 @@ def summarise(results: list[dict]) -> None:
     for c in TARGET_CLASSES:
         print(f"  {c:<11}{per_class.get(c, 0):>8}")
     print(f"  {'unlabelled':<11}{rows - labelled:>8}  (written anyway; the report ignores them)")
+    reasons, unmapped = Counter(), Counter()
+    for r in results:
+        reasons.update(r.get("reasons", {}))
+        unmapped.update(r.get("unmapped", {}))
+    if reasons:
+        print("why unlabelled (rows):")
+        for why, meaning in (
+            ("no_tag", "no ADS-B tag on any detection: clutter, or an untagged aircraft"),
+            ("low_share", "tagged, but the majority hex is under the share threshold"),
+            ("class_unmapped", "a known aircraft whose type maps to no class"),
+        ):
+            print(f"  {why:<15}{reasons.get(why, 0):>8}  {meaning}")
+    if unmapped:
+        print("unmapped aircraft (aircraft_class / type), most common:")
+        for name, n in unmapped.most_common(15):
+            print(f"  {n:>8}  {name}")
 
 
 def main(argv=None) -> int:

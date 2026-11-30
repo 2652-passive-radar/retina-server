@@ -26,6 +26,7 @@ LIGHT_MODULES = (
     "services.aircraft_db",
     "services.id_utils",
     "services.classification_columns",
+    "services.scorecard_card",
 )
 HEAVY = ("retina_analytics", "retina_simulation", "fastapi", "sqlalchemy", "core")
 
@@ -44,6 +45,23 @@ class TestLightImports:
             import {module}
             loaded = [m for m in sys.modules if m.split(".")[0] in {HEAVY!r} and sys.modules[m] is not None]
             assert not loaded, loaded
+            """
+        )
+        run = subprocess.run([sys.executable, "-c", code], cwd=BACKEND, capture_output=True, text=True)
+        assert run.returncode == 0, run.stderr
+
+    @pytest.mark.parametrize("script", ("convert_detection_export", "classification_report"))
+    def test_the_offline_scripts_run_without_the_server_dependencies(self, script):
+        code = textwrap.dedent(
+            f"""
+            import runpy, sys
+            for name in {HEAVY!r}:
+                sys.modules[name] = None
+            sys.argv = ["{script}", "--help"]
+            try:
+                runpy.run_path("scripts/{script}.py", run_name="__main__")
+            except SystemExit as exc:
+                assert exc.code in (0, None), exc.code
             """
         )
         run = subprocess.run([sys.executable, "-c", code], cwd=BACKEND, capture_output=True, text=True)
@@ -479,3 +497,16 @@ class TestReport:
         classification_report.main([str(converted[0])])
         out = capsys.readouterr().out
         assert ">6km: 2/" in out or ">6km: 3/" in out
+
+
+def test_label_reasons():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("conv_reasons", BACKEND / "scripts" / "convert_detection_export.py")
+    conv = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(conv)
+    assert conv._label_reason(False, False, None) == "no_tag"
+    assert conv._label_reason(True, False, None) == "low_share"
+    assert conv._label_reason(True, True, None) == "class_unmapped"
+    assert conv._label_reason(True, True, "other") == "class_unmapped"
+    assert conv._label_reason(True, True, "jet") is None

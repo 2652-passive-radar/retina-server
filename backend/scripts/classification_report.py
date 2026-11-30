@@ -43,7 +43,7 @@ import pyarrow as pa  # noqa: E402
 import pyarrow.parquet as pq  # noqa: E402
 
 from services import classification_columns as cols  # noqa: E402
-from services import motion_classifier, target_classification  # noqa: E402
+from services import motion_classifier, scorecard_card  # noqa: E402
 from services.target_identity import TARGET_CLASSES  # noqa: E402
 
 # Expected comb spacing by class from retina_simulation.micro_doppler.AIRFRAMES: the
@@ -224,17 +224,15 @@ def report(rows: list[dict]) -> None:
         return
     print_card(
         f"motion baseline vs label, per row (window) [{len(lab)} rows]",
-        target_classification.build_card(window_triples(lab)),
+        scorecard_card.build_card(window_triples(lab)),
     )
-    print_card(
-        "motion baseline vs label, one vote per target (hex)", target_classification.build_card(vote_per_target(lab))
-    )
+    print_card("motion baseline vs label, one vote per target (hex)", scorecard_card.build_card(vote_per_target(lab)))
     for source in cols.LABEL_SOURCES:
         sub = [r for r in lab if r.get("label_source") == source]
         if sub:
             print_card(
                 f"label source {source}: one vote per target [{len(sub)} rows]",
-                target_classification.build_card(vote_per_target(sub)),
+                scorecard_card.build_card(vote_per_target(sub)),
             )
     print_comb_tables(lab)
 
