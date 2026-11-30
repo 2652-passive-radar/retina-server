@@ -342,3 +342,82 @@ about 78,000 detections per second per core on a synthetic day (1.06 M
 detections, a fifth of them on tracks, three turboprops with combs in every
 frame), most of it in `frame_comb` on the bodies that have lines beside them.
 Output rows are about one per 100 track detections, so the dataset is small.
+
+### Training a classifier
+
+`scripts/train_classifier.py` fits the first learned model on the converted
+dataset: a histogram gradient-boosted tree (`HistGradientBoostingClassifier`,
+which takes missing values natively) on radar-only features, with classes
+weighted to balance. It needs `numpy`, `pyarrow` and `scikit-learn` and nothing
+else. It reads the same `<dataset>` folder the report does, and runs the
+motion baseline on the same rows so the two can be compared.
+
+The converter now also writes the window's mean and minimum delay and the
+Doppler as velocity (`vel_*_ms`, wavelength times Doppler over two, so a model
+can span nodes with different carriers) and the mean absolute Doppler. **Files
+converted before this lack them: re-run the converter with `--overwrite` to get
+them.** Old files still load; the trainer reads the missing columns as NaN, so
+the model runs but without those features.
+
+Windows PowerShell, in the same `backend` folder:
+
+```powershell
+pip install numpy pyarrow scikit-learn
+
+python scripts\convert_detection_export.py --export-dir <export> --tracks-dir <tracks> `
+  --out <dataset> --nodes ndec81bwl2c37z2 --from 2026-11-01 --to 2026-11-07 --workers 4 --overwrite
+
+python scripts\train_classifier.py <dataset> --out-dir <model_out>
+python scripts\train_classifier.py <dataset> --out-dir <model_out> --save-model
+```
+
+bash:
+
+```bash
+pip install numpy pyarrow scikit-learn
+
+python scripts/convert_detection_export.py --export-dir <export> --tracks-dir <tracks> \
+  --out <dataset> --nodes ndec81bwl2c37z2 --from 2026-11-01 --to 2026-11-07 --workers 4 --overwrite
+
+python scripts/train_classifier.py <dataset> --out-dir <model_out>
+python scripts/train_classifier.py <dataset> --out-dir <model_out> --save-model
+```
+
+Useful options: `--max-rows-per-class 5000` for a quick run (it samples whole
+aircraft, never single windows), `--nodes`, `--min-label-share` (0.6),
+`--min-detections` (10), `--no-importance`, and `--holdout-node <node>`, which
+trains on every other node and tests on that one, to see whether the model
+carries across sites. Without it, the split is 5-fold `GroupKFold` by aircraft,
+so no aircraft is in both train and test, and every window gets an out-of-fold
+prediction. With `--out-dir` it writes `metrics.json`, `feature_importance.csv`
+and `oof_predictions.parquet`; `--save-model` adds `model.joblib` fitted on all
+rows, with `model_features.json` beside it.
+
+**Which numbers to read.** Accuracy is not one of them. About 88% of the
+labelled aircraft are jets, so a predictor that says "jet" every time is 88%
+accurate and has learned nothing. The scorecard now prints, on each card's
+summary line:
+
+- `balanced_accuracy`: recall averaged over the classes that have targets, each
+  class counting equally, and "unknown" counting as wrong. Always-jet scores
+  0.25 with four classes present, however many jets there are.
+- `macro_f1`: the same equal weighting, over precision and recall together.
+- `majority=<class>@<share>`: the accuracy of always guessing the commonest
+  class. A warning prints when accuracy is within 2 points of it.
+
+The trainer prints each of these per window and per aircraft (the aircraft's
+window probabilities averaged, then the largest taken; this is the number that
+matters, since a window is not an independent sample), beside the motion
+baseline's on the same rows, the per-class recall, and the top 15 features by
+permutation importance (the drop in balanced accuracy when one is shuffled).
+
+**Class imbalance.** The classes are not close to balanced (in one Atlanta
+week: jets about 138k windows, piston 8.8k, turboprop 2.7k, helicopter 0.7k),
+and a rare class has few aircraft as well as few windows: its recall comes from
+a handful of aircraft, so it is noisy, and it moves a lot with the fold. Class
+weighting stops the model ignoring the small classes at the price of more false
+alarms from them; look at precision as well as recall. A model that scores well
+only on the node it trained on has learned the site, so check `--holdout-node`
+before believing it. The feature list is in one constant in the script and
+contains nothing from the label side (ADS-B altitude, type, hex, node, day, the
+baseline's verdict), and the script asserts that.
