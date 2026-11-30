@@ -127,6 +127,18 @@ def labelled(rows) -> list[dict]:
     return [r for r in rows if r.get(cols.LABEL_COLUMN) in TARGET_CLASSES]
 
 
+def band_alt_m(r):
+    """The altitude a row is banded by: the baseline's own, else the label-side one.
+
+    A single-node converter row has no ``alt_m`` (a Doppler alone gives no
+    altitude) but carries ``label_alt_m`` from the ADS-B tags.  Banding by it is
+    scoring, not feature input: it only decides which row of the altitude table
+    a verdict is counted in.
+    """
+    alt = r.get("alt_m")
+    return alt if alt is not None else r.get("label_alt_m")
+
+
 def vote_per_target(rows, group=cols.GROUP_COLUMN):
     """One (truth, verdict, alt) per target: its most common decided verdict, unknown on a tie."""
     by = defaultdict(list)
@@ -139,12 +151,12 @@ def vote_per_target(rows, group=cols.GROUP_COLUMN):
         )
         top = counts.most_common(2)
         verdict = top[0][0] if top and (len(top) == 1 or top[0][1] > top[1][1]) else motion_classifier.UNKNOWN
-        out.append((rs[0][cols.LABEL_COLUMN], verdict, median([r["alt_m"] for r in rs])))
+        out.append((rs[0][cols.LABEL_COLUMN], verdict, median([band_alt_m(r) for r in rs])))
     return out
 
 
 def window_triples(rows):
-    return [(r[cols.LABEL_COLUMN], r["baseline_class"] or motion_classifier.UNKNOWN, r["alt_m"]) for r in rows]
+    return [(r[cols.LABEL_COLUMN], r["baseline_class"] or motion_classifier.UNKNOWN, band_alt_m(r)) for r in rows]
 
 
 def print_card(title, card):
@@ -233,7 +245,7 @@ def parse_args(argv=None):
     p.add_argument("--since", type=_parse_time, help="window_start_s >= this: epoch seconds or ISO date/time (UTC)")
     p.add_argument("--until", type=_parse_time, help="window_start_s < this")
     p.add_argument("--world", choices=("real", "sim", "all"), default="real")
-    p.add_argument("--label-source", choices=("hex", "sim_truth", "any"), default="any")
+    p.add_argument("--label-source", choices=("hex", "claim", "sim_truth", "any"), default="any")
     p.add_argument("--export", metavar="PATH.parquet", help="write the filtered, labelled rows as a training set")
     return p.parse_args(argv)
 

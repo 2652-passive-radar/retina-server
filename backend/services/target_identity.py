@@ -97,6 +97,16 @@ BLADES = {
 }
 
 
+# Class of each type in BLADES.  BLADES says how many blades, not what carries
+# them, and the type table may be absent (an offline run without a registry), so
+# the class of the types this module already knows is written down here.
+_BLADE_TYPE_CLASS = {
+    **dict.fromkeys(("DH8D", "DH8A", "DH8B", "DH8C", "AT72", "AT76", "AT45", "AT75", "SF34", "DHC6"), TURBOPROP),
+    **dict.fromkeys(("C172", "C152", "PA28"), PISTON),
+    **dict.fromkeys(("R44", "R22", "AS50", "EC35", "S76", "B06", "EC30", "A139", "B412"), HELICOPTER),
+}
+
+
 def class_from_icao(icao_class: str | None) -> str | None:
     """Reduce an ICAO aircraft class (``L2J``, ``H1T``...) to a target class.
 
@@ -125,6 +135,30 @@ def class_from_icao(icao_class: str | None) -> str | None:
     if engine in ("P", "E"):
         return PISTON
     return OTHER
+
+
+def class_from_type_code(type_code: str | None) -> str | None:
+    """The target class an ICAO type designator names, or None when it does not decide one.
+
+    Best first: the designators whose ICAO class says too little, the blade-count
+    table's types, then the registry's type table when one is available.  None
+    means "ask something else" (the caller's coarser class), not "other": a
+    fixed-wing type whose ICAO class has no engine letter says nothing about
+    its engine.
+    """
+    code = str(type_code or "").strip().upper()
+    if not code:
+        return None
+    if code in _TYPE_CODE:
+        return _TYPE_CODE[code]
+    if code in _BLADE_TYPE_CLASS:
+        return _BLADE_TYPE_CLASS[code]
+    info = aircraft_db.lookup_type(code)
+    icao_class = (info or {}).get("icao_class")
+    cls = class_from_icao(icao_class)
+    if cls == OTHER and icao_class and icao_class[0].upper() in "LSA":
+        return None
+    return cls
 
 
 def _flag(flags: str | None, i: int) -> bool:

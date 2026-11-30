@@ -245,3 +245,7 @@ _.row_factory
 GEOMETRY_COLUMNS
 motion_row
 write_parquet
+
+# services/target_identity.py: called by scripts/convert_detection_export.py,
+# which the dead-code gate does not scan.
+class_from_type_code

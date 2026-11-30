@@ -113,6 +113,31 @@ def lookup(hex_code) -> dict | None:
             return None
 
 
+def lookup_type(type_code) -> dict | None:
+    """The registry's type-table row for an ICAO type designator, or None.
+
+    Keys: ``type_name``, ``icao_class`` and ``wtc``, where the table has a value.
+    A separate path from ``lookup`` because an offline export carries the type
+    code but not always a hex the registry knows.
+    """
+    code = str(type_code or "").strip().upper()
+    if not code:
+        return None
+    with _lock:
+        conn = _connection()
+        if conn is None:
+            return None
+        try:
+            row = conn.execute("SELECT name, icao_class, wtc FROM types WHERE type_code = ?", (code,)).fetchone()
+        except sqlite3.Error:
+            log.exception("aircraft type lookup failed for %s", code)
+            return None
+    if row is None:
+        return None
+    out = {"type_name": row["name"], "icao_class": row["icao_class"], "wtc": row["wtc"]}
+    return {k: v for k, v in out.items() if v not in (None, "")}
+
+
 def available() -> bool:
     with _lock:
         return _connection() is not None

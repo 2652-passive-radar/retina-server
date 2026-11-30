@@ -19,10 +19,12 @@ from services.target_identity import TARGET_CLASSES
 
 WINDOW_S = 60.0
 
-# Where a row's label came from; the strings services.target_classification
-# records labels under.  A bench row carries no such column and reads as
-# sim_truth.
-LABEL_SOURCES = ("hex", "sim_truth")
+# Where a row's label came from.  "hex" and "sim_truth" are the strings
+# services.target_classification records labels under; "claim" is the offline
+# converter's (scripts/convert_detection_export.py), for an aircraft the server
+# associated to the detection rather than one the node's own tag named.  A bench
+# row carries no such column and reads as sim_truth.
+LABEL_SOURCES = ("hex", "claim", "sim_truth")
 
 MOTION_COLUMNS: dict[str, pa.DataType] = {
     "span_s": pa.float64(),
