@@ -65,6 +65,16 @@ class TestReportWarning:
         card = scorecard_card.build_card(jet_heavy(lambda t: t))
         assert classification_report.majority_warning(card) is None
 
+    def test_silent_for_a_model_that_trades_majority_accuracy_for_the_rare_classes(self):
+        # Finds every rare aircraft but calls 6 of the 88 jets turboprop: raw
+        # accuracy 0.94 (barely above always-jet's 0.88) yet balanced accuracy
+        # ~0.98. That is the trade a class-balanced model makes on purpose.
+        truth = ["jet"] * 88 + ["turboprop"] * 4 + ["piston"] * 4 + ["helicopter"] * 4
+        pred = ["turboprop"] * 6 + ["jet"] * 82 + truth[88:]
+        card = scorecard_card.build_card([(t, p, None) for t, p in zip(truth, pred)])
+        assert card["accuracy"] - card["majority_accuracy"] <= 0.07
+        assert classification_report.majority_warning(card, margin=0.07) is None
+
     def test_silent_with_nothing_decided(self):
         assert classification_report.majority_warning(scorecard_card.build_card([])) is None
 

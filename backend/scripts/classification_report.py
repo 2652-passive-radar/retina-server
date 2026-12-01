@@ -160,11 +160,25 @@ def window_triples(rows):
 
 
 def majority_warning(card, margin=0.02) -> str | None:
-    """Say so when accuracy is no better than always guessing the commonest class."""
-    acc, base = card["accuracy"], card["majority_accuracy"]
+    """Say so when a classifier is no better than always guessing the commonest class.
+
+    Raw accuracy alone can't tell: a model that deliberately trades some of the
+    commonest class to find the rare ones scores *below* always-guess-the-majority
+    while doing far better. So the warning fires only when balanced accuracy is
+    also near chance (one over the number of classes present), which is what a
+    majority-class guesser scores.
+    """
+    acc, base, bal = card["accuracy"], card["majority_accuracy"], card.get("balanced_accuracy")
     if acc is None or base is None or acc - base > margin:
         return None
-    return f"accuracy {acc} is within 2 points of always guessing {card['majority_class']} ({base})"
+    present = [c for c, v in (card.get("per_class") or {}).items() if v.get("targets")]
+    chance = 1.0 / len(present) if present else None
+    if bal is not None and chance is not None and bal > chance + 0.05:
+        return None
+    return (
+        f"accuracy {acc} is no better than always guessing {card['majority_class']} ({base}), "
+        f"and balanced accuracy {bal} is near chance"
+    )
 
 
 def print_card(title, card):

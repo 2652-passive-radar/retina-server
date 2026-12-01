@@ -196,7 +196,8 @@ def _cap_per_class(data, cap) -> dict[str, np.ndarray]:
     return {k: v[keep] for k, v in data.items()}
 
 
-def feature_matrix(data, features=FEATURES) -> np.ndarray:
+def feature_matrix(data, features=None) -> np.ndarray:
+    features = FEATURES if features is None else features
     assert_radar_only(features)
     x = np.column_stack([data[f] for f in features])
     # A bare inf would split a histogram bin on a value no node produced.
@@ -423,11 +424,26 @@ def parse_args(argv=None):
     p.add_argument("--out-dir", type=Path, help="write metrics.json, feature_importance.csv, oof_predictions.parquet")
     p.add_argument("--save-model", action="store_true", help="with --out-dir: also fit on all rows, write model.joblib")
     p.add_argument("--no-importance", action="store_true", help="skip permutation importance")
+    p.add_argument(
+        "--exclude-features",
+        help="comma separated features to leave out, for ablations (e.g. delay_mean_us,delay_min_us)",
+    )
     return p.parse_args(argv)
 
 
 def main(argv=None) -> int:
     args = parse_args(argv)
+    if args.exclude_features:
+        # Rebinding the module constant, rather than threading a list through
+        # every helper, keeps one feature list for loading, fitting, importance
+        # and the saved model.
+        global FEATURES
+        drop = {f.strip() for f in args.exclude_features.split(",") if f.strip()}
+        unknown = drop - set(FEATURES)
+        if unknown:
+            print(f"unknown features in --exclude-features: {', '.join(sorted(unknown))}")
+            return 2
+        FEATURES = tuple(f for f in FEATURES if f not in drop)
     print(f"scikit-learn {sklearn.__version__}")
     print(f"features ({len(FEATURES)}): {', '.join(FEATURES)}")
     data = select_rows(

@@ -64,6 +64,18 @@ def write_dataset(path, rows, old_schema=False):
     return path
 
 
+@pytest.fixture(autouse=True)
+def _one_thread():
+    # HistGradientBoosting starts one OpenMP thread per core. Under pytest-xdist
+    # every worker does that at once, the machine is oversubscribed many times
+    # over, and the tests crawl past pytest-timeout, whose thread method then
+    # kills the whole worker. One thread each keeps them fast and isolated.
+    from threadpoolctl import threadpool_limits
+
+    with threadpool_limits(limits=1):
+        yield
+
+
 @pytest.fixture
 def dataset(tmp_path):
     return write_dataset(tmp_path / "ds", synthetic_rows())
@@ -206,3 +218,30 @@ class TestCli:
     def test_nothing_to_train_on_is_a_clear_exit(self, dataset, capsys):
         assert tc.main([str(dataset), "--min-label-share", "0.99"]) == 1
         assert "no labelled windows" in capsys.readouterr().out
+
+
+class TestExcludeFeatures:
+    def test_an_ablation_drops_the_named_features_everywhere(self, dataset, tmp_path, monkeypatch):
+        # main() rebinds the module's FEATURES; the monkeypatch puts it back.
+        monkeypatch.setattr(tc, "FEATURES", tc.FEATURES)
+        out = tmp_path / "ablate"
+        rc = tc.main(
+            [
+                str(dataset),
+                "--out-dir",
+                str(out),
+                "--save-model",
+                "--no-importance",
+                "--exclude-features",
+                "vel_max_ms,speed_floor_ms",
+            ]
+        )
+        assert rc == 0
+        saved = json.loads((out / "model_features.json").read_text())["features"]
+        assert "vel_max_ms" not in saved and "speed_floor_ms" not in saved
+        assert "snr_mean_db" in saved
+
+    def test_an_unknown_feature_name_is_refused(self, dataset, monkeypatch, capsys):
+        monkeypatch.setattr(tc, "FEATURES", tc.FEATURES)
+        assert tc.main([str(dataset), "--exclude-features", "not_a_feature"]) == 2
+        assert "not_a_feature" in capsys.readouterr().out
